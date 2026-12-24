@@ -201,12 +201,7 @@ def _daily(args) -> int:
     step("dedup", dedup.run)
     step("aggregates", market.refresh_aggregates)
     step("read models", market.refresh_read_models)
-    def _ine():
-        with db.connect() as conn:
-            if not ine.due(conn):
-                return "not due"
-        return ine.refresh(appsettings.get("property_criteria")["councils"])
-    step("ine", _ine)
+    step("ine", lambda: ine.refresh_if_due(appsettings.get("property_criteria")["councils"]))
     step("fuel", _fuel)
     step("carcost tables", carcost.check_tables)
 

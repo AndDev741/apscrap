@@ -7,6 +7,9 @@ INE revises past quarters, so every run upserts the whole history. Errors come
 back as HTTP 200 with Sucesso.Falso, which is checked. A cell without `valor`
 is "dado nulo ou não aplicável" and stored as NULL.
 
+Since December 2026 INE answers 429 (empty body) to a second request sent right
+after the first, so requests are spaced out and a 429 is waited out.
+
 Geography codes are '1A0' (Grande Lisboa, NUTS-2024) plus the DICOFRE. The
 parish list comes from the indicator's metadata, filtered to the councils being
 followed, whose DICO codes are below.
@@ -16,6 +19,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+import time
 
 import httpx
 import psycopg
@@ -33,7 +37,13 @@ INDICATORS = {
 DICO = {"Amadora": "1115", "Cascais": "1105", "Lisboa": "1106", "Loures": "1107",
         "Mafra": "1109", "Odivelas": "1116", "Oeiras": "1110", "Sintra": "1111",
         "Vila Franca de Xira": "1114"}
-TIMEOUT = 150
+TIMEOUT = httpx.Timeout(150, connect=20)
+GAP = 20                # seconds between two requests
+RETRY_WAITS = (60, 180)  # when INE limits or fails, unless it says how long
+MAX_WAIT = 600
+# The figures are quarterly: missing a few weekly refreshes costs nothing, so
+# the nightly job only goes red once the last import is older than this.
+STALE_DAYS = 30
 
 _PERIOD = re.compile(r"(\d)\.º Trimestre de (\d{4})")
 
@@ -51,9 +61,45 @@ def _parish_name(ine_name: str) -> str:
     return re.sub(r"^União das freguesias de\s+", "", ine_name).strip()
 
 
-def _geo_codes(client: httpx.Client, varcd: str, councils: list[str]) -> dict[str, tuple[str, str | None]]:
+class _Client:
+    """INE's API at a pace it accepts, with errors that say what it answered."""
+
+    def __init__(self, client: httpx.Client):
+        self.client = client
+        self._last: float | None = None
+
+    def get_json(self, url: str):
+        problem = ""
+        for wait in (*RETRY_WAITS, None):
+            if self._last is not None:
+                time.sleep(max(0.0, GAP - (time.monotonic() - self._last)))
+            asked = None
+            try:
+                resp = self.client.get(url)
+                if resp.status_code == 200:
+                    return resp.json()
+                problem = f"HTTP {resp.status_code}"
+                if resp.status_code != 429 and resp.status_code < 500:
+                    break
+                after = resp.headers.get("retry-after", "")
+                asked = int(after) if after.isdigit() else None
+            except httpx.TransportError as exc:
+                problem = f"{type(exc).__name__}: {exc}"
+            except ValueError:
+                problem = f"HTTP 200 without JSON: {resp.text[:120]!r}"
+            finally:
+                self._last = time.monotonic()
+            if wait is None or (asked or 0) > MAX_WAIT:
+                break
+            wait = max(wait, asked or 0)
+            log.warning("INE: %s, trying again in %ss", problem, wait)
+            time.sleep(wait)
+        raise RuntimeError(f"INE did not answer: {problem}")
+
+
+def _geo_codes(client: _Client, varcd: str, councils: list[str]) -> dict[str, tuple[str, str | None]]:
     """geocod -> (council, parish or None for the council row)."""
-    meta = client.get(f"{BASE}/json_indicador/pindicaMeta.jsp", params={"varcd": varcd, "lang": "PT"}).json()
+    meta = client.get_json(f"{BASE}/json_indicador/pindicaMeta.jsp?varcd={varcd}&lang=PT")
     cats = meta[0]["Dimensoes"]["Categoria_Dim"][0]
     want = {"1A0" + DICO[c]: c for c in councils if c in DICO}
     out = {}
@@ -69,12 +115,13 @@ def _geo_codes(client: httpx.Client, varcd: str, councils: list[str]) -> dict[st
 
 def fetch(councils: list[str]) -> dict:
     rows = []
-    with httpx.Client(timeout=TIMEOUT) as client:
+    with httpx.Client(timeout=TIMEOUT) as http:
+        client = _Client(http)
         for indicator, spec in INDICATORS.items():
             geos = _geo_codes(client, spec["varcd"], councils)
             url = (f"{BASE}/json_indicador/pindica.jsp?op=2&varcd={spec['varcd']}&Dim1=T"
                    f"&Dim2={','.join(geos)}{spec['extra']}&lang=PT")
-            data = client.get(url).json()[0]
+            data = client.get_json(url)[0]
             if "Verdadeiro" not in (data.get("Sucesso") or {}):
                 raise RuntimeError(f"INE {spec['varcd']}: {data.get('Sucesso')}")
             for label, records in (data.get("Dados") or {}).items():
@@ -112,6 +159,22 @@ def refresh(councils: list[str]) -> dict:
         latest = conn.execute(
             "SELECT indicator, max(period_end) AS last FROM ine_values GROUP BY 1").fetchall()
     return {"rows": len(rows), "latest": {r["indicator"]: str(r["last"]) for r in latest}}
+
+
+def refresh_if_due(councils: list[str]) -> dict | str:
+    """The nightly step. INE being unavailable is a warning while the figures
+    we hold are recent, and an error once they are older than STALE_DAYS."""
+    with connect() as conn:
+        if not due(conn):
+            return "not due"
+        fresh = not due(conn, STALE_DAYS)
+    try:
+        return refresh(councils)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        if not fresh:
+            raise
+        log.warning("ine: %s. Keeping the last import, trying again tomorrow", exc)
+        return "postponed"
 
 
 def due(conn: psycopg.Connection, days: int = 7) -> bool:
