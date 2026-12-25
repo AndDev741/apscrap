@@ -189,6 +189,7 @@ def _daily(args) -> int:
     step("parse", parse.process_pending)
     step("details", lambda: fetch.crawl_details("imovirtual", args.detail_limit))
     step("parse details", parse.process_pending)
+    step("fields", parse.check_fields)
     step("prune", lambda: db.prune_raw_search(RAW_SEARCH_KEEP_DAYS))
 
     # The app's read models. Each step stands alone: a failure here leaves the

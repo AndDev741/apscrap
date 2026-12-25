@@ -40,6 +40,7 @@ _TRANSACTION_OUT = {"RENT": "rent", "SELL": "sale"}
 PROPERTY_TYPES = {"flat": "apartamento", "house": "moradia"}
 
 MAX_IMAGES = 12
+PHOTO_SIZE = ";s=655x491;q=80"
 
 # additionalInformation values ("extras_types::garage") onto the Portuguese
 # names the filters use. Anything else is dropped.
@@ -85,6 +86,18 @@ def _ts(value: str | None) -> datetime | None:
         return None
 
 
+def _photo(img: Any) -> str | None:
+    """A photo's address in the size the app shows. Until 19 November 2026 the
+    portal sent one address per size; now it sends `url` alone, the original,
+    and the image server resizes on request."""
+    if not isinstance(img, dict):
+        return None
+    if img.get("medium"):
+        return img["medium"]
+    url = img.get("url")
+    return url + PHOTO_SIZE if url and url.endswith("/image") else url
+
+
 def _slim_item(item: dict) -> dict:
     """Drop what we never read before it reaches raw_pages.
 
@@ -94,8 +107,8 @@ def _slim_item(item: dict) -> dict:
     agency name are all anything downstream uses."""
     slim = {k: v for k, v in item.items() if k not in ("images", "agency", "advertOwner", "links")}
     images = item.get("images") or []
-    if images and isinstance(images[0], dict):
-        slim["images"] = [{"medium": images[0].get("medium")}]
+    if images:
+        slim["images"] = [{"medium": _photo(images[0])}]
     agency = item.get("agency")
     if isinstance(agency, dict):
         slim["agency"] = {k: agency.get(k) for k in ("id", "name", "type")}
@@ -158,8 +171,7 @@ class Imovirtual:
         out = {k: ad.get(k) for k in keep if k in ad}
         # A dozen medium-size photos for the gallery; the rest of each image
         # record (thumbnails, large sizes) is never read.
-        out["images"] = [img.get("medium") for img in (ad.get("images") or [])
-                         if isinstance(img, dict) and img.get("medium")][:MAX_IMAGES]
+        out["images"] = [p for p in map(_photo, ad.get("images") or []) if p][:MAX_IMAGES]
         return out
 
     # -- normalisation ---------------------------------------------------
@@ -220,7 +232,7 @@ class Imovirtual:
                 "agency_name": _dig(item, "agency", "name"),
                 "listed_at": _ts(item.get("createdAtFirst") or item.get("dateCreated")),
                 "thumbnail_url": next(
-                    (img.get("medium") for img in item.get("images") or [] if isinstance(img, dict)),
+                    (p for p in map(_photo, item.get("images") or []) if p),
                     None,
                 ),
             }

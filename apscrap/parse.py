@@ -123,6 +123,36 @@ def process_pending(batch: int = 500) -> dict:
     return stats
 
 
+# Fields most Imovirtual adverts fill. None at all in a night's worth of them
+# means the portal renamed something, as it did with the photos.
+_EXPECTED = {
+    "search": ("first_seen_at > now() - interval '2 days'",
+               ("thumbnail_url", "area_sqm", "typology", "council", "parish")),
+    "detail": ("detail_fetched_at > now() - interval '20 hours'",
+               ("latitude", "image_urls", "energy_cert", "build_year", "condition", "extras")),
+}
+_ENOUGH = 30  # below this, an empty field can be chance
+
+
+def check_fields() -> dict:
+    """Fail when a field stopped arriving. The pages still answer 200 and parse
+    without errors when that happens, so nothing else would tell."""
+    counts, missing = {}, []
+    with connect() as conn:
+        for kind, (recent, fields) in _EXPECTED.items():
+            # an empty list says as little as a NULL
+            cols = ", ".join(f"count(*) FILTER (WHERE {f} IS NOT NULL AND {f}::text <> '{{}}') AS {f}"
+                             for f in fields)
+            row = conn.execute(f"SELECT count(*) AS adverts, {cols} FROM listings "
+                               f"WHERE source = 'imovirtual' AND {recent}").fetchone()
+            counts[kind] = dict(row)
+            if row["adverts"] >= _ENOUGH:
+                missing += [f"{kind} {f}" for f in fields if not row[f]]
+    if missing:
+        raise RuntimeError(f"Imovirtual stopped giving: {', '.join(missing)} ({counts})")
+    return counts
+
+
 def _process_one(conn, page, stats) -> None:
     payload = page["payload"]
     if not payload:

@@ -125,7 +125,7 @@ ad-hoc exploration on a laptop. Production does not run it.
 | `apscrap notify [--dry-run]` | Drops on saved items, saved-search matches, zone alerts. |
 | `apscrap diary [--force]` | Write this week's market diary (Mondays in `daily`). |
 | `apscrap serve` | Run the app. |
-| `apscrap daily` | The nightly sequence for Imovirtual (targets in `cli.py`), then relist, lifecycle, dedup, aggregates and the app's read models for every portal. |
+| `apscrap daily` | The nightly sequence for Imovirtual (targets in `cli.py`), then relist, lifecycle, dedup, aggregates and the app's read models for every portal. Fails when a field Imovirtual always gave arrives empty in every new advert. |
 | `apscrap stats` | What is in the warehouse right now. |
 
 ## Configuration
