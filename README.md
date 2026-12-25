@@ -109,7 +109,7 @@ ad-hoc exploration on a laptop. Production does not run it.
 |---|---|
 | `apscrap migrate` | Create tables and views. Safe to re-run; the nightly job runs it first. |
 | `apscrap crawl --transaction rent --type flat --location lisboa` | Fetch search pages into `raw_pages`. On Imovirtual `lisboa` is the whole district. |
-| `apscrap details --limit 150` | Fetch detail pages for listings never enriched, rentals first. Adds coordinates. |
+| `apscrap details --limit 150` | Fetch detail pages for new rentals, then active rentals still without photos, then sales never read. Adds coordinates. |
 | `apscrap parse` | Drain `raw_pages` into `listings` and `listing_snapshots`. |
 | `apscrap prune` | Delete parsed search pages older than `APSCRAP_RAW_KEEP_DAYS` (60). |
 | `apscrap alert [--dry-run]` | Send the Telegram message, or print it. |

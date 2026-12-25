@@ -79,27 +79,22 @@ def crawl_details(source_name: str, limit: int = 100) -> dict:
     with connect() as conn:
         run_id = start_run(conn, source_name, {"kind": "detail", "limit": limit})
         try:
+            # Rentals first: they are what the site and the alert read, and the
+            # coordinates are what the commute time needs. New ones, then active
+            # ones read before photos and extras were kept. Sales never read take
+            # what is left of the budget.
             rows = conn.execute(
                 """SELECT id, url FROM listings
-                    WHERE source = %s AND detail_fetched_at IS NULL
-                    -- Rentals first: they are what the site and the alert read,
-                    -- and the coordinates are what the commute time needs.
-                    ORDER BY (transaction_type = 'rent') DESC, first_seen_at DESC
+                    WHERE source = %s
+                      AND (detail_fetched_at IS NULL
+                           OR (transaction_type = 'rent' AND image_urls IS NULL
+                               AND last_seen_at > now() - interval '3 days'))
+                    ORDER BY (transaction_type = 'rent') DESC,
+                             (detail_fetched_at IS NULL) DESC,
+                             first_seen_at DESC, id DESC
                     LIMIT %s""",
                 (source_name, limit),
             ).fetchall()
-            # What is left of the budget refreshes active rentals fetched before
-            # photos and extras were kept, newest first.
-            if len(rows) < limit:
-                rows += conn.execute(
-                    """SELECT id, url FROM listings
-                        WHERE source = %s AND detail_fetched_at IS NOT NULL
-                          AND image_urls IS NULL AND transaction_type = 'rent'
-                          AND last_seen_at > now() - interval '3 days'
-                        ORDER BY last_seen_at DESC, id DESC
-                        LIMIT %s""",
-                    (source_name, limit - len(rows)),
-                ).fetchall()
             log.info("%s listings need a detail fetch", len(rows))
 
             for row in rows:
