@@ -128,6 +128,22 @@ ad-hoc exploration on a laptop. Production does not run it.
 | `apscrap daily` | The nightly sequence for Imovirtual (targets in `cli.py`), then relist, lifecycle, dedup, aggregates and the app's read models for every portal. Fails when a field Imovirtual always gave arrives empty in every new advert. |
 | `apscrap stats` | What is in the warehouse right now. |
 
+## The API document
+
+`openapi.json` describes the 39 routes under `/api`. It is made from the code:
+
+```bash
+python -m apscrap.apidoc > openapi.json
+```
+
+`apscrap/apidoc.py` holds the shape of every body and answer, and each route in
+`web.py` names its own with `**doc.answers(...)`. The handlers never use those
+models, so a column added to a query shows up in the app at once and needs a
+line in `apidoc.py` to show up in the document. CI rebuilds the file inside the
+image and fails when the committed one differs, when a route has no documented
+answer, or when a filter read from the query string is missing from the list.
+The app itself serves no document.
+
 ## Configuration
 
 Environment variables, all optional except the database:
