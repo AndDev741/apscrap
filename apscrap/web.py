@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 
+from . import apidoc as doc
 from . import appsettings, auth, carcost, listings, market
 from .config import SITE_SRC
 from .db import connect
@@ -74,14 +75,14 @@ def _councils(settings: dict) -> list[str]:
 
 # -- who and settings -----------------------------------------------------------
 
-@app.get("/api/health")
+@app.get("/api/health", **doc.answers(doc.Ok))
 def health():
     with connect() as conn:
         conn.execute("SELECT 1")
     return {"ok": True}
 
 
-@app.get("/api/me")
+@app.get("/api/me", **doc.answers(doc.MeAnswer))
 def me(user=Depends(current_user)):
     with connect() as conn:
         users = _users(conn)
@@ -96,7 +97,7 @@ def me(user=Depends(current_user)):
                   "commute": dests})
 
 
-@app.put("/api/settings/{key}")
+@app.put("/api/settings/{key}", **doc.answers(doc.Ok, body=doc.SettingBody))
 async def put_setting(key: str, request: Request, user=Depends(current_user)):
     allowed = {"property_criteria", "car_criteria", "agent", "telegram", "zone_alert"}
     if key not in allowed:
@@ -108,7 +109,7 @@ async def put_setting(key: str, request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.put("/api/users/{slot}")
+@app.put("/api/users/{slot}", **doc.answers(doc.Ok, body=doc.UserBody))
 async def put_user(slot: str, request: Request, user=Depends(current_user)):
     if slot not in ("a", "b"):
         raise HTTPException(400, "slot is a or b")
@@ -126,7 +127,7 @@ async def put_user(slot: str, request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.put("/api/workplace/{slot}")
+@app.put("/api/workplace/{slot}", **doc.answers(doc.Ok, body=doc.WorkplaceBody))
 async def put_workplace(slot: str, request: Request, user=Depends(current_user)):
     """Save a workplace. Its grids go stale until scripts/commute_grid.py runs
     again on the laptop and the result is loaded (IM-6)."""
@@ -154,7 +155,7 @@ async def put_workplace(slot: str, request: Request, user=Depends(current_user))
 
 # -- property dashboard -----------------------------------------------------------
 
-@app.get("/api/overview")
+@app.get("/api/overview", **doc.answers(doc.Overview))
 def overview(mode: str = "rent", user=Depends(current_user)):
     settings = appsettings.get()
     councils = _councils(settings)
@@ -195,13 +196,13 @@ def overview(mode: str = "rent", user=Depends(current_user)):
     })
 
 
-@app.get("/api/departures")
+@app.get("/api/departures", **doc.answers(doc.Departures))
 def departures(mode: str = "rent", user=Depends(current_user)):
     """What left the market lately and how fast, by price band (IM-3)."""
     return _json(market.departures(mode, _councils(appsettings.get())))
 
 
-@app.get("/api/zones")
+@app.get("/api/zones", **doc.answers(doc.Zones))
 def zones(mode: str = "rent", typology: str | None = None, user=Depends(current_user)):
     settings = appsettings.get()
     return _json(market.zones(mode, _councils(settings), typology or None))
@@ -233,7 +234,7 @@ def _filters_from(request: Request) -> dict:
     }
 
 
-@app.get("/api/listings")
+@app.get("/api/listings", **doc.answers(doc.ListingPage, query=[*doc.LISTING_FILTERS, doc.LISTING_SORT]))
 def get_listings(request: Request, limit: int = 24, offset: int = 0, user=Depends(current_user)):
     f = _filters_from(request)
     settings = appsettings.get()
@@ -243,7 +244,7 @@ def get_listings(request: Request, limit: int = 24, offset: int = 0, user=Depend
     return _json(out)
 
 
-@app.get("/api/listings/geo")
+@app.get("/api/listings/geo", **doc.answers(list[doc.GeoPoint], query=doc.LISTING_FILTERS))
 def listings_geo(request: Request, user=Depends(current_user)):
     """Every matching advert as [id, lat, lon, price, deal_score] for the map."""
     f = _filters_from(request)
@@ -258,7 +259,7 @@ def listings_geo(request: Request, user=Depends(current_user)):
     return _json([[r["id"], r["lat"], r["lon"], r["p"], r["s"], r["t"], r["g"]] for r in rows])
 
 
-@app.get("/api/listing/{listing_id}")
+@app.get("/api/listing/{listing_id}", **doc.answers(doc.ListingDetail, refuses=(404,)))
 def get_listing(listing_id: int, user=Depends(current_user)):
     row = listings.detail(listing_id)
     if not row:
@@ -266,7 +267,7 @@ def get_listing(listing_id: int, user=Depends(current_user)):
     return _json(row)
 
 
-@app.get("/api/commute/{dest_id}")
+@app.get("/api/commute/{dest_id}", **doc.answers(doc.CommuteGrid, refuses=(404,)))
 def commute_grid(dest_id: int, user=Depends(current_user)):
     with connect() as conn:
         d = conn.execute("SELECT * FROM commute_destinations WHERE id = %s", (dest_id,)).fetchone()
@@ -283,7 +284,7 @@ def commute_grid(dest_id: int, user=Depends(current_user)):
 KINDS = ("listing", "car")
 
 
-@app.post("/api/vote")
+@app.post("/api/vote", **doc.answers(doc.Ok, body=doc.VoteBody))
 async def vote(request: Request, user=Depends(current_user)):
     b = await request.json()
     kind, item_id, value = b.get("kind"), int(b["item_id"]), b.get("vote")
@@ -308,7 +309,7 @@ async def vote(request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.post("/api/shortlist")
+@app.post("/api/shortlist", **doc.answers(doc.Ok, body=doc.ShortlistBody))
 async def shortlist_set(request: Request, user=Depends(current_user)):
     b = await request.json()
     kind, item_id, saved = b.get("kind"), int(b["item_id"]), bool(b.get("saved"))
@@ -327,7 +328,7 @@ async def shortlist_set(request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.get("/api/shortlist")
+@app.get("/api/shortlist", **doc.answers(doc.Shortlist))
 def shortlist_get(user=Depends(current_user)):
     out = {"listings": listings.shortlist(), "cars": []}
     try:
@@ -338,7 +339,7 @@ def shortlist_get(user=Depends(current_user)):
     return _json(out)
 
 
-@app.get("/api/notes")
+@app.get("/api/notes", **doc.answers(list[doc.Note]))
 def notes_get(kind: str, item_id: int, user=Depends(current_user)):
     with connect() as conn:
         root = None
@@ -349,7 +350,7 @@ def notes_get(kind: str, item_id: int, user=Depends(current_user)):
         return _json(listings.notes_for(conn, kind, item_id, root))
 
 
-@app.post("/api/notes")
+@app.post("/api/notes", **doc.answers(doc.Created, body=doc.NoteBody))
 async def notes_post(request: Request, user=Depends(current_user)):
     b = await request.json()
     if b.get("kind") not in KINDS:
@@ -368,7 +369,7 @@ async def notes_post(request: Request, user=Depends(current_user)):
     return {"id": row["id"]}
 
 
-@app.put("/api/notes/{note_id}")
+@app.put("/api/notes/{note_id}", **doc.answers(doc.Ok, body=doc.NoteText))
 async def notes_put(note_id: int, request: Request, user=Depends(current_user)):
     b = await request.json()
     with connect() as conn:
@@ -381,7 +382,7 @@ async def notes_put(note_id: int, request: Request, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.delete("/api/notes/{note_id}")
+@app.delete("/api/notes/{note_id}", **doc.answers(doc.Ok))
 def notes_delete(note_id: int, user=Depends(current_user)):
     with connect() as conn:
         conn.execute("DELETE FROM notes WHERE id = %s", (note_id,))
@@ -392,7 +393,7 @@ def notes_delete(note_id: int, user=Depends(current_user)):
 MAX_PHOTO_BYTES = 15 * 1024 * 1024
 
 
-@app.post("/api/notes/{note_id}/photos")
+@app.post("/api/notes/{note_id}/photos", **doc.answers(doc.Created, refuses=(400, 404, 413)))
 async def photo_upload(note_id: int, file: UploadFile = File(...), user=Depends(current_user)):
     from PIL import Image, ImageOps
 
@@ -425,7 +426,7 @@ async def photo_upload(note_id: int, file: UploadFile = File(...), user=Depends(
     return {"id": row["id"]}
 
 
-@app.get("/api/photos/{photo_id}")
+@app.get("/api/photos/{photo_id}", **doc.answers(bytes, refuses=(404,)))
 def photo_get(photo_id: int, thumb: bool = False, user=Depends(current_user)):
     with connect() as conn:
         row = conn.execute(
@@ -437,7 +438,7 @@ def photo_get(photo_id: int, thumb: bool = False, user=Depends(current_user)):
                     headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
-@app.delete("/api/photos/{photo_id}")
+@app.delete("/api/photos/{photo_id}", **doc.answers(doc.Ok))
 def photo_delete(photo_id: int, user=Depends(current_user)):
     with connect() as conn:
         conn.execute("DELETE FROM photos WHERE id = %s", (photo_id,))
@@ -447,7 +448,7 @@ def photo_delete(photo_id: int, user=Depends(current_user)):
 
 # -- saved searches (DU-4) ---------------------------------------------------------
 
-@app.get("/api/searches")
+@app.get("/api/searches", **doc.answers(list[doc.SavedSearch]))
 def searches_get(user=Depends(current_user)):
     with connect() as conn:
         rows = conn.execute(
@@ -457,7 +458,7 @@ def searches_get(user=Depends(current_user)):
     return _json(rows)
 
 
-@app.post("/api/searches")
+@app.post("/api/searches", **doc.answers(doc.Created, body=doc.SearchBody))
 async def searches_post(request: Request, user=Depends(current_user)):
     b = await request.json()
     if b.get("kind") not in KINDS:
@@ -470,7 +471,7 @@ async def searches_post(request: Request, user=Depends(current_user)):
     return {"id": row["id"]}
 
 
-@app.delete("/api/searches/{search_id}")
+@app.delete("/api/searches/{search_id}", **doc.answers(doc.Ok))
 def searches_delete(search_id: int, user=Depends(current_user)):
     with connect() as conn:
         conn.execute("DELETE FROM saved_searches WHERE id = %s", (search_id,))
@@ -480,7 +481,7 @@ def searches_delete(search_id: int, user=Depends(current_user)):
 
 # -- diary (DU-5) --------------------------------------------------------------------
 
-@app.get("/api/diary")
+@app.get("/api/diary", **doc.answers(list[doc.DiaryWeek]))
 def diary_get(user=Depends(current_user)):
     with connect() as conn:
         rows = conn.execute("SELECT * FROM diary ORDER BY week_start DESC LIMIT 12").fetchall()
@@ -497,27 +498,27 @@ def _cars():
     return carsapi
 
 
-@app.get("/api/cars/overview")
+@app.get("/api/cars/overview", **doc.answers(doc.CarsOverview))
 def cars_overview(body: str | None = None, user=Depends(current_user)):
     return _json(_cars().overview(body))
 
 
-@app.get("/api/cars/model/{model_id}")
+@app.get("/api/cars/model/{model_id}", **doc.answers(doc.CarModelDetail | doc.NotFound))
 def cars_model(model_id: int, user=Depends(current_user)):
     return _json(_cars().model_detail(model_id))
 
 
-@app.get("/api/cars")
+@app.get("/api/cars", **doc.answers(doc.CarPage, query=doc.CAR_FILTERS))
 def cars_list(request: Request, limit: int = 24, offset: int = 0, user=Depends(current_user)):
     return _json(_cars().search(dict(request.query_params), limit, offset))
 
 
-@app.get("/api/car/{car_id}")
+@app.get("/api/car/{car_id}", **doc.answers(doc.CarDetail | doc.NotFound))
 def car_get(car_id: int, user=Depends(current_user)):
     return _json(_cars().detail(car_id))
 
 
-@app.get("/api/cars/catalog")
+@app.get("/api/cars/catalog", **doc.answers(list[doc.CatalogMake]))
 def cars_catalog(user=Depends(current_user)):
     from . import cars
     return _json(cars.catalog())
@@ -526,7 +527,7 @@ def cars_catalog(user=Depends(current_user)):
 _refreshing: set[int] = set()
 
 
-@app.post("/api/cars/follow")
+@app.post("/api/cars/follow", **doc.answers(doc.FollowedModel, body=doc.FollowBody))
 async def cars_follow(request: Request, user=Depends(current_user)):
     from . import cars
     b = await request.json()
@@ -535,7 +536,7 @@ async def cars_follow(request: Request, user=Depends(current_user)):
     return _json(model)
 
 
-@app.post("/api/cars/model/{model_id}/refresh")
+@app.post("/api/cars/model/{model_id}/refresh", **doc.answers(doc.Started))
 def cars_refresh(model_id: int, user=Depends(current_user)):
     started = _start_refresh(model_id, force=False)
     return {"started": started}
@@ -561,7 +562,7 @@ def _start_refresh(model_id: int, force: bool) -> bool:
     return True
 
 
-@app.post("/api/cars/add")
+@app.post("/api/cars/add", **doc.answers(doc.Created, body=doc.AddCarBody))
 async def cars_add(request: Request, user=Depends(current_user)):
     from . import cars
     b = await request.json()
@@ -577,7 +578,7 @@ async def cars_add(request: Request, user=Depends(current_user)):
     return {"id": car_id}
 
 
-@app.post("/api/cars/model/{model_id}/unfollow")
+@app.post("/api/cars/model/{model_id}/unfollow", **doc.answers(doc.Ok))
 def cars_unfollow(model_id: int, user=Depends(current_user)):
     with connect() as conn:
         conn.execute("UPDATE car_models SET active = false WHERE id = %s", (model_id,))
@@ -585,7 +586,7 @@ def cars_unfollow(model_id: int, user=Depends(current_user)):
     return {"ok": True}
 
 
-@app.get("/api/carcost")
+@app.get("/api/carcost", **doc.answers(doc.CostOfOwning))
 def car_cost(price: float, fuel: str = "gasolina", body: str = "outro", age: float = 4,
              engine_cc: int | None = None, co2: int | None = None, year: int | None = None,
              user=Depends(current_user)):
@@ -596,7 +597,7 @@ def car_cost(price: float, fuel: str = "gasolina", body: str = "outro", age: flo
 
 # -- the agent (AG) ------------------------------------------------------------------------
 
-@app.post("/api/agent")
+@app.post("/api/agent", **doc.answers(doc.AgentAnswer, body=doc.AskBody))
 async def agent_ask(request: Request, user=Depends(current_user)):
     from . import agent
     b = await request.json()
@@ -609,13 +610,13 @@ async def agent_ask(request: Request, user=Depends(current_user)):
     return _json(result)
 
 
-@app.get("/api/agent/status")
+@app.get("/api/agent/status", **doc.answers(doc.AgentStatus))
 def agent_status(user=Depends(current_user)):
     from . import agent
     return _json(agent.status())
 
 
-@app.get("/api/agent/conversation/{conv}")
+@app.get("/api/agent/conversation/{conv}", **doc.answers(list[doc.AgentMessage]))
 def agent_conversation(conv: str, user=Depends(current_user)):
     from . import agent
     return _json(agent.history(conv))

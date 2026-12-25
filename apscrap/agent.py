@@ -392,7 +392,7 @@ def history(conv: str) -> list[dict]:
         rows = conn.execute(
             """SELECT m.role, m.content, m.created_at, u.slot FROM agent_messages m
                  LEFT JOIN app_users u ON u.id = m.user_id
-                WHERE conversation = %s AND role IN ('user', 'answer') ORDER BY id""", (conv,)).fetchall()
+                WHERE conversation = %s AND role IN ('user', 'answer') ORDER BY m.id""", (conv,)).fetchall()
     return rows
 
 
